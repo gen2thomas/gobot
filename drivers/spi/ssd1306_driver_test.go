@@ -2,9 +2,11 @@ package spi
 
 import (
 	"image"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"gobot.io/x/gobot/v2"
@@ -14,32 +16,45 @@ import (
 // and tests all implementations, so no further tests needed here for gobot.Driver interface
 var _ gobot.Driver = (*SSD1306Driver)(nil)
 
-func initTestSSDDriver() *SSD1306Driver {
+func initTestSSD1306Driver() *SSD1306Driver {
 	return NewSSD1306Driver(newGpioTestAdaptor())
 }
 
-func TestDriverSSDStart(t *testing.T) {
-	d := initTestSSDDriver()
+func TestNewSSD1306Driver(t *testing.T) {
+	var di any = NewSSD1306Driver(newGpioTestAdaptor())
+	d, ok := di.(*SSD1306Driver)
+	if !ok {
+		require.Fail(t, "new should have returned a *SSD1306Driver")
+	}
+	assert.NotNil(t, d.Driver)
+	assert.True(t, strings.HasPrefix(d.Name(), "SSD1306"))
+	assert.Equal(t, 128, d.displayWidth)
+	assert.Equal(t, 64, d.displayHeight)
+	assert.False(t, d.externalVCC)
+}
+
+func TestSSD1306StartDefault(t *testing.T) {
+	d := initTestSSD1306Driver()
 	require.NoError(t, d.Start())
 }
 
-func TestDriverSSDHalt(t *testing.T) {
+func TestSSD1306Halt(t *testing.T) {
 	// arrange
-	d := initTestSSDDriver()
+	d := initTestSSD1306Driver()
 	// act, assert
 	require.NoError(t, d.Halt()) // must be idempotent
 	require.NoError(t, d.Start())
 	require.NoError(t, d.Halt())
 }
 
-func TestDriverSSDDisplay(t *testing.T) {
-	d := initTestSSDDriver()
+func TestSSD1306Display(t *testing.T) {
+	d := initTestSSD1306Driver()
 	_ = d.Start()
 	require.NoError(t, d.Display())
 }
 
 func TestSSD1306DriverShowImage(t *testing.T) {
-	d := initTestSSDDriver()
+	d := initTestSSD1306Driver()
 	_ = d.Start()
 	img := image.NewRGBA(image.Rect(0, 0, 640, 480))
 	require.ErrorContains(t, d.ShowImage(img), "image must match the display width and height")

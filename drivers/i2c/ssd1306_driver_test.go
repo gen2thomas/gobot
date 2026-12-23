@@ -40,16 +40,13 @@ func TestNewSSD1306Driver(t *testing.T) {
 	assert.NotNil(t, d.Driver)
 	assert.True(t, strings.HasPrefix(d.Name(), "SSD1306"))
 	assert.Equal(t, 0x3c, d.defaultAddress)
+	assert.Equal(t, 128, d.displayWidth)
+	assert.Equal(t, 64, d.displayHeight)
+	assert.False(t, d.externalVCC)
 }
 
 func TestSSD1306StartDefault(t *testing.T) {
-	const (
-		width       = 128
-		height      = 64
-		externalVCC = false
-	)
-	d := NewSSD1306Driver(newI2cTestAdaptor(),
-		WithSSD1306DisplayWidth(width), WithSSD1306DisplayHeight(height), WithSSD1306ExternalVCC(externalVCC))
+	d := NewSSD1306Driver(newI2cTestAdaptor())
 	require.NoError(t, d.Start())
 }
 
@@ -142,7 +139,7 @@ func TestSSD1306Command(t *testing.T) {
 		}
 		return 0, nil
 	}
-	err := s.command(0xFF)
+	err := s.sendCommand(0xFF)
 	require.NoError(t, err)
 }
 
@@ -158,7 +155,7 @@ func TestSSD1306Commands(t *testing.T) {
 		}
 		return 0, nil
 	}
-	err := s.commands([]byte{0x00, 0xFF})
+	err := s.sendCommands([]byte{0x00, 0xFF})
 	require.NoError(t, err)
 }
 
@@ -167,7 +164,7 @@ func TestSSD1306On(t *testing.T) {
 	_ = s.Start()
 
 	a.i2cWriteImpl = func(got []byte) (int, error) {
-		expected := []byte{0x80, ssd1306SetDisplayOn}
+		expected := []byte{0x80, 0xAF} // ssd1306SetDisplayOn
 		if !reflect.DeepEqual(got, expected) {
 			t.Logf("sequence error, got %+v, expected %+v", got, expected)
 			return 0, fmt.Errorf("oops")
@@ -200,7 +197,7 @@ func TestSSD1306Reset(t *testing.T) {
 
 	a.i2cWriteImpl = func(got []byte) (int, error) {
 		expectedOff := []byte{0x80, ssd1306SetDisplayOff}
-		expectedOn := []byte{0x80, ssd1306SetDisplayOn}
+		expectedOn := []byte{0x80, 0xAF} // ssd1306SetDisplayOn
 		if !reflect.DeepEqual(got, expectedOff) && !reflect.DeepEqual(got, expectedOn) {
 			t.Logf("sequence error, got %+v, expected: %+v or %+v", got, expectedOff, expectedOn)
 			return 0, fmt.Errorf("oops")
@@ -260,35 +257,11 @@ func TestSSD1306CommandsSetContrast(t *testing.T) {
 func TestSSD1306CommandsSet(t *testing.T) {
 	s, _ := initTestSSD1306DriverWithStubbedAdaptor(128, 64, false)
 
-	assert.Equal(t, byte(0), s.buffer.buffer[0])
+	assert.Equal(t, byte(0), s.buffer.Buffer()[0])
 	s.Command("Set")(map[string]any{
 		"x": int(0),
 		"y": int(0),
 		"c": int(1),
 	})
-	assert.Equal(t, byte(1), s.buffer.buffer[0])
-}
-
-func TestDisplayBuffer(t *testing.T) {
-	width := 128
-	height := 64
-	size := 1024 // (width*height) / 8
-	display := NewDisplayBuffer(width, height, 8)
-
-	require.Equal(t, size, display.Size())
-	require.Len(t, display.buffer, size)
-
-	assert.Equal(t, byte(0), display.buffer[0])
-	assert.Equal(t, byte(0), display.buffer[1])
-
-	display.SetPixel(0, 0, 1)
-	display.SetPixel(1, 0, 1)
-	display.SetPixel(2, 0, 1)
-	display.SetPixel(0, 1, 1)
-	assert.Equal(t, byte(3), display.buffer[0])
-	assert.Equal(t, byte(1), display.buffer[1])
-
-	display.SetPixel(0, 1, 0)
-	assert.Equal(t, byte(1), display.buffer[0])
-	assert.Equal(t, byte(1), display.buffer[1])
+	assert.Equal(t, byte(1), s.buffer.Buffer()[0])
 }

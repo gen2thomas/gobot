@@ -3,6 +3,9 @@ package i2c
 import (
 	"fmt"
 	"image"
+
+	"gobot.io/x/gobot/v2"
+	"gobot.io/x/gobot/v2/drivers/common/ssd1306"
 )
 
 const ssd1306DefaultAddress = 0x3c
@@ -14,43 +17,27 @@ const (
 	ssd1306Height       = 64
 	ssd1306ExternalVCC  = false
 	ssd1306SetStartLine = 0x40
-	// fundamental commands
-	ssd1306SetComOutput0 = 0xC0
-	ssd1306SetComOutput1 = 0xC1
-	ssd1306SetComOutput2 = 0xC2
-	ssd1306SetComOutput3 = 0xC3
-	ssd1306SetComOutput4 = 0xC4
-	ssd1306SetComOutput5 = 0xC5
-	ssd1306SetComOutput6 = 0xC6
-	ssd1306SetComOutput7 = 0xC7
-	ssd1306SetComOutput8 = 0xC8
-	ssd1306SetContrast   = 0x81
-	// scrolling commands
-	// ssd1306ContinuousHScrollRight  = 0x26
-	// ssd1306ContinuousHScrollLeft   = 0x27
-	// ssd1306ContinuousVHScrollRight = 0x29
-	// ssd1306ContinuousVHScrollLeft  = 0x2A
-	// ssd1306StopScroll              = 0x2E
-	// ssd1306StartScroll             = 0x2F
-	// addressing settings commands
-	ssd1306SetMemoryAddressingMode = 0x20
-	ssd1306ColumnAddr              = 0x21
-	ssd1306PageAddr                = 0x22
-	// hardware configuration commands
-	ssd1306SetSegmentRemap0     = 0xA0
-	ssd1306SetSegmentRemap127   = 0xA1
+	// fundamental commands, refer to table 9-1.1 of the data sheet
+	ssd1306SetContrast          = 0x81
 	ssd1306DisplayOnResumeToRAM = 0xA4
 	ssd1306SetDisplayNormal     = 0xA6
 	ssd1306SetDisplayInverse    = 0xA7
 	ssd1306SetDisplayOff        = 0xAE
-	ssd1306SetDisplayOn         = 0xAF
-	// timing and driving scheme commands
+	// scrolling commands, refer to table 9-1.2 of the data sheet, not used yet
+	// addressing settings commands, refer to table 9-1.3 of the data sheet
+	ssd1306SetMemoryAddressingMode = 0x20
+	ssd1306ColumnAddr              = 0x21
+	ssd1306PageAddr                = 0x22
+	// hardware configuration commands, refer to table 9-1.4 of the data sheet
+	ssd1306SetSegmentRemap0  = 0xA0
+	ssd1306SetMultiplexRatio = 0xA8
+	ssd1306ComScanInc        = 0xC0
+	ssd1306SetDisplayOffset  = 0xD3
+	ssd1306SetComPins        = 0xDA
+	// timing and driving scheme commands, refer to table 9-1.5 of the data sheet
 	ssd1306SetDisplayClock      = 0xD5
 	ssd1306SetPrechargePeriod   = 0xD9
 	ssd1306SetVComDeselectLevel = 0xDB
-	ssd1306SetMultiplexRatio    = 0xA8
-	ssd1306SetComPins           = 0xDA
-	ssd1306SetDisplayOffset     = 0xD3
 	// charge pump command
 	ssd1306ChargePumpSetting = 0x8D
 )
@@ -81,7 +68,7 @@ func (i *SSD1306Init) GetSequence() []byte {
 		ssd1306ChargePumpSetting, i.chargePumpSetting,
 		ssd1306SetMemoryAddressingMode, i.memoryAddressingMode,
 		ssd1306SetSegmentRemap0,
-		ssd1306SetComOutput0,
+		ssd1306ComScanInc,
 		ssd1306SetComPins, i.comPins,
 		ssd1306SetContrast, i.contrast,
 		ssd1306SetPrechargePeriod, i.prechargePeriod,
@@ -133,59 +120,17 @@ var ssd1306Init96x16 = &SSD1306Init{
 	vComDeselectLevel:    0x40,
 }
 
-// DisplayBuffer represents the display buffer intermediate memory.
-type DisplayBuffer struct {
-	width, height, pageSize int
-	buffer                  []byte
-}
-
-// NewDisplayBuffer creates a new DisplayBuffer.
-func NewDisplayBuffer(width, height, pageSize int) *DisplayBuffer {
-	d := &DisplayBuffer{
-		width:    width,
-		height:   height,
-		pageSize: pageSize,
-	}
-	d.buffer = make([]byte, d.Size())
-	return d
-}
-
-// Size returns the memory size of the display buffer.
-func (d *DisplayBuffer) Size() int {
-	return (d.width * d.height) / d.pageSize
-}
-
-// Clear the contents of the display buffer.
-func (d *DisplayBuffer) Clear() {
-	d.buffer = make([]byte, d.Size())
-}
-
-// SetPixel sets the x, y pixel with c color.
-func (d *DisplayBuffer) SetPixel(x, y, c int) {
-	idx := x + (y/d.pageSize)*d.width
-	bit := uint(y) % uint(d.pageSize)
-	if c == 0 {
-		d.buffer[idx] &= ^(1 << bit)
-	} else {
-		d.buffer[idx] |= (1 << bit)
-	}
-}
-
-// Set sets the display buffer with the given buffer.
-func (d *DisplayBuffer) Set(buf []byte) {
-	d.buffer = buf
-}
-
 // SSD1306Driver is a Gobot Driver for a SSD1306 Display.
 type SSD1306Driver struct {
 	*Driver
+	*ssd1306.SSD1306Common
 
 	initSequence  *SSD1306Init
-	displayWidth  int
-	displayHeight int
+	displayWidth  byte
+	displayHeight byte
+	pageSize      byte
 	externalVCC   bool
-	pageSize      int
-	buffer        *DisplayBuffer
+	buffer        *ssd1306.DisplayBuffer
 }
 
 // NewSSD1306Driver creates a new SSD1306Driver.
@@ -204,20 +149,21 @@ type SSD1306Driver struct {
 func NewSSD1306Driver(c Connector, options ...func(Config)) *SSD1306Driver {
 	d := &SSD1306Driver{
 		Driver:        NewDriver(c, "SSD1306", ssd1306DefaultAddress),
-		displayHeight: ssd1306Height,
 		displayWidth:  ssd1306Width,
+		displayHeight: ssd1306Height,
 		externalVCC:   ssd1306ExternalVCC,
 	}
+	d.SSD1306Common = ssd1306.NewSSD1306Common(d.sendCommand)
 	d.afterStart = d.initialize
 
 	// set options
 	for _, option := range options {
 		option(d)
 	}
-	// set page size
-	d.pageSize = 8
+	// set page size after options are applied
+	d.pageSize = d.displayHeight / 8
 	// set display buffer
-	d.buffer = NewDisplayBuffer(d.displayWidth, d.displayHeight, d.pageSize)
+	d.buffer = ssd1306.NewDisplayBuffer(d.displayWidth, d.displayHeight, d.pageSize)
 	// add commands
 	d.AddCommand("Display", func(_ map[string]any) any {
 		err := d.Display()
@@ -257,7 +203,9 @@ func WithSSD1306DisplayWidth(val int) func(Config) {
 	return func(c Config) {
 		d, ok := c.(*SSD1306Driver)
 		if ok {
-			d.displayWidth = val
+			d.displayWidth = gobot.IntToByte(val)
+		} else {
+			panic("unable to set display width for ssd1306")
 		}
 	}
 }
@@ -267,17 +215,21 @@ func WithSSD1306DisplayHeight(val int) func(Config) {
 	return func(c Config) {
 		d, ok := c.(*SSD1306Driver)
 		if ok {
-			d.displayHeight = val
+			d.displayHeight = gobot.IntToByte(val)
+		} else {
+			panic("unable to set display height for ssd1306")
 		}
 	}
 }
 
-// WithSSD1306ExternalVCC option sets the SSD1306Driver ExternalVCC option.
+// WithSSD1306ExternalVCC option sets the SSD1306Driver external vcc option.
 func WithSSD1306ExternalVCC(val bool) func(Config) {
 	return func(c Config) {
 		d, ok := c.(*SSD1306Driver)
 		if ok {
 			d.externalVCC = val
+		} else {
+			panic("unable to set rst pin for ssd1306")
 		}
 	}
 }
@@ -289,34 +241,14 @@ func (d *SSD1306Driver) Init() error {
 		return err
 	}
 	// run through initialization commands
-	if err := d.commands(d.initSequence.GetSequence()); err != nil {
+	if err := d.sendCommands(d.initSequence.GetSequence()); err != nil {
 		return err
 	}
-	if err := d.commands([]byte{ssd1306ColumnAddr, 0, byte(d.buffer.width) - 1}); err != nil {
+	if err := d.sendCommands([]byte{ssd1306ColumnAddr, 0, d.buffer.Width() - 1}); err != nil {
 		return err
 	}
 
-	return d.commands([]byte{ssd1306PageAddr, 0, byte(d.buffer.height/d.pageSize) - 1})
-}
-
-// On turns on the display.
-func (d *SSD1306Driver) On() error {
-	return d.command(ssd1306SetDisplayOn)
-}
-
-// Off turns off the display.
-func (d *SSD1306Driver) Off() error {
-	return d.command(ssd1306SetDisplayOff)
-}
-
-// Clear clears the display buffer.
-func (d *SSD1306Driver) Clear() {
-	d.buffer.Clear()
-}
-
-// Set sets a pixel in the buffer.
-func (d *SSD1306Driver) Set(x, y, c int) {
-	d.buffer.SetPixel(x, y, c)
+	return d.sendCommands([]byte{ssd1306PageAddr, 0, d.buffer.Height()/d.pageSize - 1})
 }
 
 // Reset clears display.
@@ -329,20 +261,20 @@ func (d *SSD1306Driver) Reset() error {
 	return d.On()
 }
 
-// SetContrast sets the display contrast.
+// SetContrast sets the display contrast (0-255).
 func (d *SSD1306Driver) SetContrast(contrast byte) error {
-	return d.commands([]byte{ssd1306SetContrast, contrast})
+	return d.sendCommands([]byte{ssd1306SetContrast, contrast})
 }
 
 // Display sends the memory buffer to the display.
 func (d *SSD1306Driver) Display() error {
-	_, err := d.write(append([]byte{0x40}, d.buffer.buffer...))
+	_, err := d.write(append([]byte{0x40}, d.buffer.Buffer()...))
 	return err
 }
 
-// ShowImage takes a standard Go image and displays it in monochrome.
+// ShowImage takes a standard Go image and shows it on the display in monochrome.
 func (d *SSD1306Driver) ShowImage(img image.Image) error {
-	if img.Bounds().Dx() != d.displayWidth || img.Bounds().Dy() != d.displayHeight {
+	if img.Bounds().Dx() != int(d.displayWidth) || img.Bounds().Dy() != int(d.displayHeight) {
 		return fmt.Errorf("image must match display width and height: %dx%d", d.displayWidth, d.displayHeight)
 	}
 	d.Clear()
@@ -357,14 +289,14 @@ func (d *SSD1306Driver) ShowImage(img image.Image) error {
 	return d.Display()
 }
 
-// command sends a command to the ssd1306
-func (d *SSD1306Driver) command(b byte) error {
+// sendCommand sends a command to the ssd1306
+func (d *SSD1306Driver) sendCommand(b byte) error {
 	_, err := d.write([]byte{0x80, b})
 	return err
 }
 
-// commands sends a command sequence to the ssd1306
-func (d *SSD1306Driver) commands(commands []byte) error {
+// sendCommands sends a command sequence to the ssd1306
+func (d *SSD1306Driver) sendCommands(commands []byte) error {
 	var command []byte
 	for _, d := range commands {
 		command = append(command, []byte{0x80, d}...)
